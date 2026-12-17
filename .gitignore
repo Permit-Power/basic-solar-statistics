@@ -36,3 +36,6 @@ data/ohm_analytics_*.csv
 data/recs2024_public_microdata_v1.csv
 data/2024 RECS Codebook for Public File v1.xlsx
 data/EIA_RECS_Energy_Insecurity_2024.pdf
+
+# Solar TRACE detailed timelines, uncompressed (143 MB); the .csv.gz is committed
+data/SolarTRACE_timelines_detailed_data.csv

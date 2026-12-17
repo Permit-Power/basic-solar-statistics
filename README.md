@@ -44,7 +44,7 @@ Stage 2 never pulls from the internet — it only reads from `output_csvs/`. Thi
 | Solar costs | Reads LBNL Tracking the Sun data tool export (state medians in 2025 dollars, inflation-adjusted by LBNL) | `data/tts_state_download_data.xlsx` | `costs` |
 | Electricity prices | Pulls state prices from EIA API (2018 onward), utility prices from EIA 861 files (2018–2024); assumed residential fixed charges (2020 on) from URDB and hand-checked tariffs, and the residential price without them | EIA API + EIA 861 (live), `data/urdb_residential_schedules.csv`, `data/residential_fixed_charges_manual.csv` | `state_prices`, `util_prices`, `fixed_by_utility` |
 | Permitting fees | Aggregates Solar TRACE fee data by AHJ and state | `data/solartrace_fees.csv` | `ahj_df_fees`, `state_df_fees` |
-| Solar TRACE timelines | Reshapes Solar TRACE xlsx into tidy state, utility and AHJ tables; picks the year per state | `data/SolarTRACE Residential PII Requirements Timelines Dataset_Final.xlsx` | `utility_timelines`, `state_timelines`, `ahj_timelines`, `latest_timelines` |
+| Solar TRACE timelines | Reshapes NLR's detailed Solar TRACE file into tidy state, utility and AHJ tables and state distributions; picks the year per state | `data/SolarTRACE_timelines_detailed_data.csv.gz` | `utility_timelines`, `state_timelines`, `ahj_timelines`, `latest_timelines`, `state_timeline_dist` |
 | Bill savings | Loads pre-computed dGen savings | `data/bill_savings_csvs/` | `savings` |
 | Energy insecurity | Weighted share of households with any energy insecurity by state (EIA's Table HC11.1 definition) | `data/recs2024_energy_insecurity_microdata.csv` | `energy_insecurity` |
 | Export CSVs | Writes all processed DataFrames to `output_csvs/` | — | — |
@@ -61,10 +61,11 @@ Stage 2 never pulls from the internet — it only reads from `output_csvs/`. Thi
 | `electricity_rates_by_state.csv` | EIA API | Avg price ($/kWh) and annual bill by state, sector, year (2018 on, in dollars of the latest year, now 2025), plus a `US` row (national revenue / national sales) for comparison. Residential rows from 2020 also have `fixed_charge_monthly` (assumed, same dollars), `fixed_charge_year`, `fixed_charge_coverage` and `energy_price_per_kwh` (price without the fixed charge); see "Residential fixed charges" below |
 | `residential_fixed_charges_by_utility.csv` | URDB + hand checks | Fixed charge per main utility, state and year (2020 on, nominal $/month), with its source; the input to the state values |
 | `electricity_rates_by_utility.csv` | EIA 861 | Avg price ($/kWh) and annual bill by utility, sector, year (2018 on, 2025 $) |
-| `solartrace_timelines_by_state.csv` | Solar TRACE xlsx | All timeline metrics by state, year, tech class |
-| `solartrace_timelines_by_utility.csv` | Solar TRACE xlsx | Timeline metrics by utility, state, year, tech class (install-weighted median over AHJs) |
-| `solartrace_timelines_by_ahj.csv` | Solar TRACE xlsx | Permit and inspection medians by AHJ, year, tech class (install-weighted median over utilities) |
-| `solartrace_timelines_latest_by_state.csv` | Solar TRACE xlsx | Per state and tech: the year used in state_stats, its installs and four medians, plus 2024 values |
+| `solartrace_timelines_by_state.csv` | Solar TRACE | All timeline medians by state, year, tech class |
+| `solartrace_timeline_distributions_by_state.csv` | Solar TRACE | 10th percentile, quartiles, median, mean and 90th percentile of each timeline by state, year, tech class (long: one row per timeline) |
+| `solartrace_timelines_by_utility.csv` | Solar TRACE | NLR's pre-install IX and final IX to PTO medians by utility, state, year, tech class (NLR has no utility permit or inspection values) |
+| `solartrace_timelines_by_ahj.csv` | Solar TRACE | NLR's permit and inspection medians by AHJ, year, tech class |
+| `solartrace_timelines_latest_by_state.csv` | Solar TRACE | Per state and tech: the year used in state_stats, its installs, four medians and their distributions, plus 2024 values |
 | `cancellation_rates_by_state.csv` | Ohm Analytics | Solar permit cancellation rates by state |
 | `cancellation_rates_by_ahj.csv` | Ohm Analytics | Solar permit cancellation rates by AHJ |
 | `permitting_timeline_distribution_by_state.csv` | Ohm Analytics | Percentile distribution of permitting timelines by state |
@@ -73,8 +74,8 @@ Stage 2 never pulls from the internet — it only reads from `output_csvs/`. Thi
 | `inspection_timelines_by_ahj.csv` | Ohm Analytics | Median inspection timeline by AHJ |
 | `permitting_fees_by_state.csv` | Solar TRACE | Median permitting fee by state |
 | `permitting_fees_by_ahj.csv` | Solar TRACE | Median permitting fee by AHJ |
-| `interconnection_timelines_by_state.csv` | Solar TRACE xlsx | Pre-install IX and final IX to PTO medians by state, year, tech class (Drive sheet "Interconnection Timelines by State") |
-| `interconnection_timelines_by_ahj.csv` | Solar TRACE xlsx | Pre-install IX and final IX to PTO medians by AHJ-utility pair, year, tech class (Drive sheet "Interconnection Timelines by AHJ") |
+| `interconnection_timelines_by_state.csv` | Solar TRACE | Pre-install IX and final IX to PTO medians by state, year, tech class (Drive sheet "Interconnection Timelines by State") |
+| `interconnection_timelines_by_ahj.csv` | Solar TRACE | Pre-install IX and final IX to PTO medians by AHJ-utility pair, year, tech class (Drive sheet "Interconnection Timelines by AHJ") |
 | `solar_jobs_by_state.csv` | IREC | Solar jobs by state and category |
 | `energy_insecurity_by_state.csv` | EIA RECS 2024 | Households, energy-insecure households and their share (fraction) by state; see "Household energy insecurity" below |
 | `state_stats.csv` | All of the above | Final joined state-level summary (written by Stage 2) |
@@ -121,7 +122,13 @@ Reads from `output_csvs/` and a handful of static files in `data/`, joins everyt
 
 Both Ohm Analytics and Solar TRACE provide permitting, inspection, and interconnection timeline data, and both are partially in use.
 
-**Solar TRACE** (`SolarTRACE Residential PII Requirements Timelines Dataset_Final.xlsx`, NLR, completed 8/31/2026) is the **primary source** for all timeline metrics used in `state_stats.csv`. It covers permit time, pre-install IX, inspection time, final IX to PTO, and total project time (median business days; blank below 10 projects) for residential systems up to 20 kW, by state and AHJ-utility pair, year (2017–2025), and tech class (PV only / PV+storage). NLR notes 2025 comes from 7 installers, and projects without a PTO date are left out of every median. The older `SolarTRACE Dataset v9-9-2025.xlsx` and `solartrace_ix.csv` are in `data/archive/`, and the module that read the CSV in `modules/archive/` (none run in the pipeline).
+**Solar TRACE** (`SolarTRACE_timelines_detailed_data.csv.gz`, NLR, received December 2026) is the **primary source** for all timeline metrics used in `state_stats.csv`. It covers permit time, pre-install IX, inspection time, final IX to PTO, and total project time in business days (10th percentile, quartiles, median, mean, 90th percentile; none below 10 projects), by state, utility, AHJ and AHJ-utility pair, year, project type and size. The pipeline uses residential systems (`Residential_Scale`, up to 20 kW), PV only and PV+storage, 2017–2025. NLR notes 2025 comes from 7 installers, and projects without a PTO date are left out of every median.
+
+- Its state and AHJ-utility medians and install counts equal those in the earlier `SolarTRACE Residential PII Requirements Timelines Dataset_Final.xlsx` (completed 8/31/2026, now in `data/archive/`) on every value both files have. state_stats did not change when the pipeline switched files.
+- Utility and AHJ values are NLR's own medians over projects. Before, the pipeline built them as install-weighted medians over AHJ-utility pairs.
+- `installs` is NLR's "Total Projects". In 114 state-year-tech rows a timeline's own project count is higher than Total Projects (not yet explained by NLR), so the per-timeline counts are not published.
+- The uncompressed CSV (143 MB, over GitHub's file limit) stays local and gitignored.
+- The older `SolarTRACE Dataset v9-9-2025.xlsx` and `solartrace_ix.csv` are also in `data/archive/`, and the module that read the CSV in `modules/archive/` (none run in the pipeline).
 
 **Ohm Analytics** (static CSVs in `data/`) is still used for:
 - **Cancellation rates** — no Solar TRACE equivalent; used in `state_stats.csv`
@@ -172,7 +179,8 @@ EIA's average price (revenue ÷ kWh) includes fixed monthly charges, so it overs
 
 | File | Used by | How produced | Notes |
 |------|---------|--------------|-------|
-| `SolarTRACE Residential PII Requirements Timelines Dataset_Final.xlsx` | `process_solartrace_timelines.py` | from NLR | Primary timeline source |
+| `SolarTRACE_timelines_detailed_data.csv.gz` | `process_solartrace_timelines.py` | from NLR, gzipped | Primary timeline source, with distributions |
+| `archive/SolarTRACE Residential PII Requirements Timelines Dataset_Final.xlsx` | — | from NLR | Previous timeline source (same medians); not read by the pipeline |
 | `archive/SolarTRACE Dataset v9-9-2025.xlsx` | `ad_hocs/solartrace_exploration.ipynb` | downloaded source snapshot | Previous timeline source; not read by the pipeline |
 | `solartrace_fees.csv` | `median_permit_fees.py` | processed outside this repo (no script), from Solar TRACE | Permitting fee data |
 | `archive/solartrace_ix.csv` | `modules/archive/median_interconnection_timelines.py` | processed outside this repo (no script), from Solar TRACE | Previous IX data; not read by the pipeline |
@@ -207,7 +215,7 @@ EIA's average price (revenue ÷ kWh) includes fixed monthly charges, so it overs
 | `solar_technical_potential.py` | Loads NREL SLOPE residential PV technical generation potential by state |
 | `median_solar_costs.py` | Reads LBNL's Tracking the Sun data tool export: residential median $/kW and system size by state and year; `latest_by_state` picks each state's most recent reliable year for state_stats |
 | `average_electricity_prices.py` | State prices from EIA API (2018 onward); utility prices from EIA 861 annual files (2018–2024); inflation-adjusted (FRED CPI) to dollars of the latest year with EIA state data, so the latest year is as paid. Also the assumed residential fixed charge per state and year and the price without it (method in the module's "Residential fixed charges" comment) |
-| `process_solartrace_timelines.py` | Reshapes Solar TRACE xlsx into tidy long-format tables: `state_timelines` (direct reshape), `utility_timelines` and `ahj_timelines` (install-weighted medians over AHJ-utility pairs), and `latest_timelines` (year rule for state_stats) |
+| `process_solartrace_timelines.py` | Reshapes the detailed Solar TRACE CSV into tidy tables: `state_timelines`, `utility_timelines`, `ahj_timelines` and the AHJ-utility IX pairs (NLR's medians), `state_timeline_dist` (state distributions), and `latest_timelines` (year rule for state_stats) |
 | `median_permit_fees.py` | Aggregates Solar TRACE fee data; population-weighted median fees by state |
 | `solar_bill_savings_update.py` | Loads pre-computed dGen bill savings from `data/bill_savings_csvs/` |
 | `drive_uploader.py` | Google Drive helpers: authenticate, ensure folder path, upload DataFrame as CSV |
